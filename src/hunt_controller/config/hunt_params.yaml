@@ -1,0 +1,42 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  Hunt Controller — Uçuş Parametreleri
+# ─────────────────────────────────────────────────────────────────────────────
+
+hunt_node:
+  ros__parameters:
+    # ── PX4 Instance ──────────────────────────────────────────────────────
+    # Kontrol edilecek PX4 instance numarası.
+    # Instance 2 → /px4_2/fmu/... topic'leri
+    # Bu değer launch_multi_sim.sh tarafından override edilir.
+    px4_instance: 2
+
+    # ── Otomatik Kalkış (Auto Takeoff) ───────────────────────────────────
+    # True ise script başladığında otomatik olarak arm olup belirtilen
+    # uçuş desenine (orbit vs) geçer.
+    auto_takeoff: true
+
+    # ── Uçuş Deseni ──────────────────────────────────────────────────────
+    # Desteklenen desenler: "orbit", "waypoint", "random"
+    #   orbit    → Belirli bir merkez etrafında daire çiz
+    #   waypoint → Tanımlı noktalar arasında git-gel
+    #   random   → Rastgele heading değişiklikleri ile uç
+    flight_pattern: "orbit"
+
+    # ── Orbit Parametreleri ───────────────────────────────────────────────
+    orbit_radius: 120.0 # Daire yarıçapı (metre)
+    orbit_speed: 18.0 # Uçuş hızı (m/s)
+    orbit_center_x: 200.0 # Orbit merkezi X (NED, metre)
+    orbit_center_y: 200.0 # Orbit merkezi Y (NED, metre)
+
+    # ── Genel Uçuş Parametreleri ──────────────────────────────────────────
+    altitude: -80.0 # Uçuş yüksekliği (NED: negatif = yukarı, metre)
+    takeoff_altitude: -50.0 # Takeoff yüksekliği (NED, metre)
+
+    # ── Waypoint Parametreleri ────────────────────────────────────────────
+    # Waypoint listesi [x, y] formatında (NED, metre)
+    waypoints: [200.0, 200.0, 300.0, 100.0, 400.0, 200.0, 300.0, 300.0]
+
+    # ── Random Uçuş Parametreleri ─────────────────────────────────────────
+    random_area_size: 300.0 # Rastgele uçuş alanı boyutu (metre)
+    random_heading_change: 0.3 # Maksimum heading değişimi (rad/s)
+    random_speed: 16.0 # Rastgele uçuş hızı (m/s)
