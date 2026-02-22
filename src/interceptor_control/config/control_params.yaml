@@ -1,0 +1,48 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+#  InterceptorControlNode — Configuration Parameters
+# ═══════════════════════════════════════════════════════════════════════════════
+interceptor_control_node:
+  ros__parameters:
+    # ── Proportional Navigation ─────────────────────────────────────────────
+    # Navigation constant (N). Typical range: 3–5.
+    # Higher N → more aggressive manoeuvres, faster convergence.
+    pn_constant: 3.0
+
+    # Maximum bank angle [degrees]. Clamped to prevent excessive structural load.
+    max_roll_deg: 60.0
+
+    # ── Sensor Timeouts ─────────────────────────────────────────────────────
+    # Vision (YOLO) considered lost after this many seconds without update.
+    vision_timeout_s: 2.0
+
+    # Radar considered lost after this many seconds without update.
+    # Radar rate is 1 Hz, so 3s = 3 missed updates tolerance.
+    radar_timeout_s: 3.0
+
+    # ── Orbit Patrol ────────────────────────────────────────────────────────
+    orbit_radius_m: 100.0
+    orbit_altitude_m: 50.0 # NED altitude (positive = 50m above ground)
+    orbit_speed_mps: 15.0
+
+    # ── Throttle & Energy Management ────────────────────────────────────────
+    # Cruise thrust [0.0–1.0]. Normalized throttle for straight & level.
+    cruise_thrust: 0.5
+
+    # Bank compensation gain. Higher = more aggressive altitude recovery.
+    # T_cmd = T_cruise + k_bank · (1/cos(φ) − 1)
+    bank_compensation_gain: 0.15
+
+    # ── Speed Management ────────────────────────────────────────────────────
+    high_speed_mps: 20.0 # Reference speed when far from target
+    match_speed_mps: 12.0 # Reference speed when close (avoid overshoot)
+    speed_transition_dist_m: 500.0 # Start slowing down below this distance
+    speed_match_dist_m: 100.0 # Fully matched speed below this distance
+
+    # ── Camera Intrinsics ───────────────────────────────────────────────────
+    image_width: 640
+    image_height: 480
+    camera_hfov_rad: 1.396 # Horizontal FOV ~80° (matching Gazebo camera)
+
+    # ── PX4 Vehicle Namespace ───────────────────────────────────────────────
+    # For multi-vehicle: /px4_1 (hunter), /px4_2 (target #1), etc.
+    vehicle_namespace: "/px4_1"

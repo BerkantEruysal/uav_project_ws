@@ -3,7 +3,7 @@
 <package format="3">
   <name>interceptor_control</name>
   <version>0.1.0</version>
-  <description>Control module for aerial interception: offboard flight control with patrol and pursuit modes</description>
+  <description>Guidance &amp; control for aerial interception: FSM with Proportional Navigation, radar linear predictor, and adaptive throttle</description>
   <maintainer email="arwen@todo.todo">arwen</maintainer>
   <license>Apache-2.0</license>
 
@@ -12,7 +12,10 @@
   <depend>rclcpp</depend>
   <depend>std_msgs</depend>
   <depend>geometry_msgs</depend>
-  <!-- px4_msgs Aşama 3'te eklenecek -->
+  <depend>px4_msgs</depend>
+
+  <build_depend>eigen</build_depend>
+  <exec_depend>eigen</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

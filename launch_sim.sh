@@ -7,6 +7,7 @@
 #    2. Micro XRCE-DDS Agent (PX4 ↔ ROS 2)
 #    3. ros_gz_bridge (Gazebo kamera → ROS 2)
 #    4. Vision Node (interceptor_vision)
+#    5. Interceptor Control Node (FSM + PN guidance)
 #
 #  Kullanım:
 #    ./launch_sim.sh              # Direkt başlat
@@ -73,6 +74,7 @@ show_help() {
     echo "Seçenekler:"
     echo "  --build       Başlatmadan önce colcon build çalıştır"
     echo "  --no-vision   Vision node'u başlatma (sadece simülasyon)"
+    echo "  --no-control  Interceptor control node'u başlatma"
     echo "  --help        Bu yardım mesajını göster"
     echo ""
     echo "Örnekler:"
@@ -85,6 +87,7 @@ show_help() {
     echo "  2. MicroXRCEAgent       (gnome-terminal sekmesi)"
     echo "  3. ros_gz_bridge        (gnome-terminal sekmesi)"
     echo "  4. Vision Node          (gnome-terminal sekmesi)"
+    echo "  5. Interceptor Control  (gnome-terminal sekmesi)"
     echo ""
 }
 
@@ -94,11 +97,13 @@ show_help() {
 
 DO_BUILD=false
 LAUNCH_VISION=true
+LAUNCH_CONTROL=true
 
 for arg in "$@"; do
     case "$arg" in
         --build)     DO_BUILD=true ;;
         --no-vision) LAUNCH_VISION=false ;;
+        --no-control) LAUNCH_CONTROL=false ;;
         --help|-h)   show_help; exit 0 ;;
         *)           err "Bilinmeyen argüman: $arg"; show_help; exit 1 ;;
     esac
@@ -255,7 +260,8 @@ if [ "$LAUNCH_VISION" = true ]; then
         $SOURCE_CMD
         echo '👁️  Vision Node başlatılıyor...'
         ros2 run interceptor_vision vision_node \\
-            --ros-args --params-file $ROS2_WS/src/interceptor_vision/config/vision_params.yaml;
+            --ros-args --params-file $ROS2_WS/src/interceptor_vision/config/vision_params.yaml \\
+            -p camera_topic:=$GZ_CAMERA_TOPIC;
         echo '⚠️  Vision Node kapandı. Çıkmak için Enter a basın.';
         read
     " &
@@ -263,7 +269,28 @@ if [ "$LAUNCH_VISION" = true ]; then
 
     ok "Vision Node başlatıldı."
 else
-    info "[4/4] Vision Node atlandı (--no-vision)."
+    info "[4/5] Vision Node atlandı (--no-vision)."
+fi
+
+# ── 5. Interceptor Control Node ─────────────────────────────────────────────────
+
+if [ "$LAUNCH_CONTROL" = true ]; then
+    info "[5/5] Interceptor Control Node başlatılıyor..."
+
+    gnome-terminal --tab --title="Control Node" -- bash -c "
+        $SOURCE_CMD
+        echo '🎮 Interceptor Control Node başlatılıyor...'
+        echo '   FSM: ORBIT_PATROL → RADAR_INTERCEPT → VISUAL_INTERCEPT'
+        ros2 run interceptor_control interceptor_control_node \\
+            --ros-args --params-file $ROS2_WS/src/interceptor_control/config/control_params.yaml;
+        echo '⚠️  Control Node kapandı. Çıkmak için Enter a basın.';
+        read
+    " &
+    PIDS+=($!)
+
+    ok "Interceptor Control Node başlatıldı."
+else
+    info "[5/5] Interceptor Control Node atlandı (--no-control)."
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -281,6 +308,11 @@ if [ "$LAUNCH_VISION" = true ]; then
 echo "║  4. Vision Node            ✔                               ║"
 else
 echo "║  4. Vision Node            ⏭ (atlandı)                     ║"
+fi
+if [ "$LAUNCH_CONTROL" = true ]; then
+echo "║  5. Interceptor Control    ✔                               ║"
+else
+echo "║  5. Interceptor Control    ⏭ (atlandı)                     ║"
 fi
 echo "╠══════════════════════════════════════════════════════════════╣"
 echo "║  Kapatmak için: Ctrl+C                                     ║"
