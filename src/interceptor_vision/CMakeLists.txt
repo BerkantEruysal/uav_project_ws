@@ -26,27 +26,34 @@ include_directories(
   ${OpenCV_INCLUDE_DIRS}
 )
 
-# ── Vision Node ──────────────────────────────────────────────────────────────
-add_executable(vision_node 
-  src/vision_node.cpp
-  src/yolo_detector.cpp
-)
-
-ament_target_dependencies(vision_node
-  rclcpp
-  std_msgs
-  sensor_msgs
-  geometry_msgs
-  cv_bridge
-  image_transport
-)
-
-target_link_libraries(vision_node ${OpenCV_LIBRARIES})
-
-install(TARGETS
-  vision_node
+# ── Vision Node (Python) ─────────────────────────────────────────────────────
+install(PROGRAMS
+  scripts/vision_node.py
   DESTINATION lib/${PROJECT_NAME}
+  RENAME vision_node
 )
+
+# ── Vision Node (C++ - commented out due to OpenCV 4.5.4 YOLOv8 ONNX crash) ──
+# add_executable(vision_node 
+#   src/vision_node.cpp
+#   src/yolo_detector.cpp
+# )
+# 
+# ament_target_dependencies(vision_node
+#   rclcpp
+#   std_msgs
+#   sensor_msgs
+#   geometry_msgs
+#   cv_bridge
+#   image_transport
+# )
+# 
+# target_link_libraries(vision_node ${OpenCV_LIBRARIES})
+# 
+# install(TARGETS
+#   vision_node
+#   DESTINATION lib/${PROJECT_NAME}
+# )
 
 # ── Install config / launch / models ─────────────────────────────────────────
 install(DIRECTORY config/  DESTINATION share/${PROJECT_NAME}/config  OPTIONAL)

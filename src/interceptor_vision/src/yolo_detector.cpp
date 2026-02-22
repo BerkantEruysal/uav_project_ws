@@ -40,9 +40,9 @@ std::vector<Detection> YoloDetector::detect(const cv::Mat& frame)
   int dimensions = outputs[0].size[1];
   int rows = outputs[0].size[2];
 
-  outputs[0] = outputs[0].reshape(1, dimensions);
-  cv::transpose(outputs[0], outputs[0]);
-  float* data = (float*)outputs[0].data;
+  cv::Mat out_mat(dimensions, rows, CV_32F, outputs[0].data);
+  cv::transpose(out_mat, out_mat);
+  float* data = (float*)out_mat.data;
 
   float x_factor = input_image.cols / (float)input_size_;
   float y_factor = input_image.rows / (float)input_size_;
