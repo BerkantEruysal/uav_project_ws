@@ -5,6 +5,9 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <cv_bridge/cv_bridge.h>
 #include <opencv2/opencv.hpp>
+#include <geometry_msgs/msg/point_stamped.hpp>
+
+#include "interceptor_vision/yolo_detector.hpp"
 
 #include <string>
 
@@ -30,6 +33,9 @@ private:
   /// Kamera görüntüsü callback'i
   void image_callback(const sensor_msgs::msg::Image::ConstSharedPtr & msg);
 
+  // ── Publishers ──────────────────────────────────────────────────────────
+  rclcpp::Publisher<geometry_msgs::msg::PointStamped>::SharedPtr target_pub_;
+
   // ── Subscribers ─────────────────────────────────────────────────────────
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
 
@@ -39,6 +45,7 @@ private:
 
   // ── State ───────────────────────────────────────────────────────────────
   static constexpr const char * WINDOW_NAME = "Interceptor Vision";
+  std::unique_ptr<YoloDetector> detector_;
 };
 
 }  // namespace interceptor_vision

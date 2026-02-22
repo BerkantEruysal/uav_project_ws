@@ -263,7 +263,7 @@ ros2 launch interceptor_control interceptor.launch.py
 | #   | Aşama                                   | Durum     |
 | --- | --------------------------------------- | --------- |
 | 1   | Kamera görüntüsünü al ve ekrana bas     | `DONE ✅` |
-| 2   | YOLO/ONNX entegrasyonu + İHA tespiti    | `SONRAKİ` |
-| 3   | Offboard mod + Devriye (orbit) kontrolü | `TODO`    |
+| 2   | YOLO/ONNX entegrasyonu + İHA tespiti    | `DONE ✅` |
+| 3   | Offboard mod + Devriye (orbit) kontrolü | `SONRAKİ` |
 | 4   | PID takip (pursuit) algoritması         | `TODO`    |
 | 5   | Launch dosyası + tam entegrasyon        | `TODO`    |

@@ -8,3 +8,11 @@ vision_node:
 
     # OpenCV penceresi açılsın mı?
     display_window: true
+
+    # YOLO ONNX parametreleri
+    # Model dosyası yolu boş bırakılırsa hedef tespiti çalışmaz (sadece gösterim yapar)
+    model_path: "src/interceptor_vision/models/best.onnx"
+    confidence_threshold: 0.5
+    nms_threshold: 0.45
+    input_size: 640
+    target_topic: "/interceptor/target"

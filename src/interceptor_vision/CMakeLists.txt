@@ -27,7 +27,10 @@ include_directories(
 )
 
 # ── Vision Node ──────────────────────────────────────────────────────────────
-add_executable(vision_node src/vision_node.cpp)
+add_executable(vision_node 
+  src/vision_node.cpp
+  src/yolo_detector.cpp
+)
 
 ament_target_dependencies(vision_node
   rclcpp
