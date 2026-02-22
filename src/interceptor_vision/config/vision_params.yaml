@@ -1,0 +1,10 @@
+# Vision node parametreleri
+vision_node:
+  ros__parameters:
+    # Gazebo kamera topic'i (ros_gz_bridge çıkışı)
+    # Not: Topic adı simülasyon world'üne göre değişebilir.
+    # Gerçek topic'i bulmak için: gz topic -l | grep camera
+    camera_topic: "/world/default/model/rc_cessna_cam_0/link/camera_link/sensor/camera/image"
+
+    # OpenCV penceresi açılsın mı?
+    display_window: true
