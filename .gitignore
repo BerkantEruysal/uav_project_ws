@@ -4,3 +4,4 @@ log/
 .agents/
 *.pyc
 __pycache__/
+logs/

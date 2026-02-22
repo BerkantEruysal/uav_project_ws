@@ -8,17 +8,18 @@
 
 Bu proje, bir **sabit kanatlı İHA** (fixed-wing UAV) için otonom hava-hava gözetleme ve önleme (interception) sistemi geliştirmeyi hedefler.
 
-**Senaryo:** Simülasyonda 2 İHA uçar:
+**Senaryo:** Simülasyonda 2+ İHA uçar:
 
-- **Avcı İHA** (`rc_cessna_cam`): Burun kameralı Cessna modeli. Bu projede yazılan yazılım tarafından kontrol edilir.
-- **Av İHA**: Harici bir kaynak tarafından kontrol edilen hedef İHA. Avcının görevi bu İHA'yı tespit edip takip etmektir.
+- **Avcı İHA** (`rc_cessna_cam`): Burun kameralı Cessna modeli. Bu projede yazılan yazılım tarafından kontrol edilir. (PX4 Instance 1)
+- **Av İHA(lar)** (`rc_cessna`): `hunt_controller` tarafından otonom uçurulan hedef İHA'lar. Farklı uçuş desenleri ile hareket ederler (orbit, waypoint, random). (PX4 Instance 2+)
 
-Sistem iki bağımsız modülden (ayrı ROS 2 paketleri) oluşur:
+Sistem üç bağımsız modülden (ayrı ROS 2 paketleri) oluşur:
 
-| Modül       | Paket Adı             | Sorumluluk                                                                     |
-| ----------- | --------------------- | ------------------------------------------------------------------------------ |
-| **Görüntü** | `interceptor_vision`  | Kamera görüntüsünü işleyerek hedef İHA tespiti (YOLO/ONNX) ve koordinat çıkışı |
-| **Kontrol** | `interceptor_control` | Offboard modda uçuş kontrolü: devriye (orbit) ve takip (pursuit/PID)           |
+| Modül       | Paket Adı             | Dil    | Sorumluluk                                                                     |
+| ----------- | --------------------- | ------ | ------------------------------------------------------------------------------ |
+| **Görüntü** | `interceptor_vision`  | C++    | Kamera görüntüsünü işleyerek hedef İHA tespiti (YOLO/ONNX) ve koordinat çıkışı |
+| **Kontrol** | `interceptor_control` | C++    | Offboard modda uçuş kontrolü: devriye (orbit) ve takip (pursuit/PID)           |
+| **Av**      | `hunt_controller`     | Python | Av İHA'ları otonom uçurma: orbit, waypoint, random uçuş desenleri              |
 
 ---
 
@@ -139,10 +140,11 @@ Sistem iki bağımsız modülden (ayrı ROS 2 paketleri) oluşur:
 ```
 uav_project_ws/
 ├── PROJECT.md                                # Bu dosya
-├── launch_sim.sh                             # Simülasyon ortamı başlatma script'i
+├── launch_sim.sh                             # Tek İHA simülasyon script'i
+├── launch_multi_sim.sh                       # Multi-İHA simülasyon script'i
 ├── .agents/context.md                        # AI asistan bağlam dosyası
 └── src/
-    ├── interceptor_vision/                   # Görüntü işleme ROS 2 paketi
+    ├── interceptor_vision/                   # Görüntü işleme ROS 2 paketi (C++)
     │   ├── CMakeLists.txt
     │   ├── package.xml
     │   ├── include/interceptor_vision/
@@ -154,7 +156,7 @@ uav_project_ws/
     │   └── models/                           # YOLO ONNX model dosyaları
     │       └── best.onnx                     # TODO: Eğitilmiş model
     │
-    ├── interceptor_control/                  # Uçuş kontrol ROS 2 paketi
+    ├── interceptor_control/                  # Uçuş kontrol ROS 2 paketi (C++)
     │   ├── CMakeLists.txt
     │   ├── package.xml
     │   ├── include/interceptor_control/
@@ -165,6 +167,16 @@ uav_project_ws/
     │   │   └── control_params.yaml
     │   └── launch/
     │       └── interceptor.launch.py
+    │
+    ├── hunt_controller/                      # Av İHA kontrolü ROS 2 paketi (Python)
+    │   ├── package.xml
+    │   ├── setup.py
+    │   ├── setup.cfg
+    │   ├── config/
+    │   │   └── hunt_params.yaml
+    │   └── hunt_controller/
+    │       ├── __init__.py
+    │       └── hunt_node.py                  # Av İHA kontrol node'u
     │
     └── aerial_interceptor/                   # Mevcut iskelet paket (tasfiye edilecek)
         ├── CMakeLists.txt
@@ -181,14 +193,28 @@ uav_project_ws/
 
 ## 6. ROS 2 Topic Haritası
 
-| Topic                           | Mesaj Tipi                         | Yön            | Açıklama                                      |
-| ------------------------------- | ---------------------------------- | -------------- | --------------------------------------------- |
-| `/camera/image_raw`             | `sensor_msgs/msg/Image`            | Gazebo→Vision  | Kamera ham görüntüsü                          |
-| `/interceptor/target`           | `geometry_msgs/msg/PointStamped`   | Vision→Control | Hedef piksel koordinatları (u,v) + confidence |
-| `/fmu/in/offboard_control_mode` | `px4_msgs/msg/OffboardControlMode` | Control→PX4    | Offboard mod yapılandırması                   |
-| `/fmu/in/trajectory_setpoint`   | `px4_msgs/msg/TrajectorySetpoint`  | Control→PX4    | Velocity hedefi                               |
-| `/fmu/in/vehicle_command`       | `px4_msgs/msg/VehicleCommand`      | Control→PX4    | Arm/disarm, mod değişikliği                   |
-| `/fmu/out/vehicle_odometry`     | `px4_msgs/msg/VehicleOdometry`     | PX4→Control    | İHA konum ve hız bilgisi                      |
+> **Not:** Multi-vehicle modunda topic'ler namespace'li olur: `/px4_1/fmu/...` (Avcı), `/px4_2/fmu/...` (Av #1), vb.
+
+### Avcı İHA (Instance 1 — `/px4_1/...`)
+
+| Topic                                 | Mesaj Tipi                         | Yön            | Açıklama                                      |
+| ------------------------------------- | ---------------------------------- | -------------- | --------------------------------------------- |
+| `/camera/image_raw`                   | `sensor_msgs/msg/Image`            | Gazebo→Vision  | Kamera ham görüntüsü                          |
+| `/interceptor/target`                 | `geometry_msgs/msg/PointStamped`   | Vision→Control | Hedef piksel koordinatları (u,v) + confidence |
+| `/px4_1/fmu/in/offboard_control_mode` | `px4_msgs/msg/OffboardControlMode` | Control→PX4    | Offboard mod yapılandırması                   |
+| `/px4_1/fmu/in/trajectory_setpoint`   | `px4_msgs/msg/TrajectorySetpoint`  | Control→PX4    | Velocity hedefi                               |
+| `/px4_1/fmu/in/vehicle_command`       | `px4_msgs/msg/VehicleCommand`      | Control→PX4    | Arm/disarm, mod değişikliği                   |
+| `/px4_1/fmu/out/vehicle_odometry`     | `px4_msgs/msg/VehicleOdometry`     | PX4→Control    | İHA konum ve hız bilgisi                      |
+
+### Av İHA (Instance 2 — `/px4_2/...`)
+
+| Topic                                 | Mesaj Tipi                         | Yön      | Açıklama                    |
+| ------------------------------------- | ---------------------------------- | -------- | --------------------------- |
+| `/px4_2/fmu/in/offboard_control_mode` | `px4_msgs/msg/OffboardControlMode` | Hunt→PX4 | Offboard mod yapılandırması |
+| `/px4_2/fmu/in/trajectory_setpoint`   | `px4_msgs/msg/TrajectorySetpoint`  | Hunt→PX4 | Velocity hedefi             |
+| `/px4_2/fmu/in/vehicle_command`       | `px4_msgs/msg/VehicleCommand`      | Hunt→PX4 | Arm/disarm, mod değişikliği |
+| `/px4_2/fmu/out/vehicle_odometry`     | `px4_msgs/msg/VehicleOdometry`     | PX4→Hunt | İHA konum ve hız bilgisi    |
+| `/px4_2/fmu/out/vehicle_status`       | `px4_msgs/msg/VehicleStatus`       | PX4→Hunt | İHA durumu (arm, mod, vb.)  |
 
 ---
 
@@ -226,23 +252,34 @@ uav_project_ws/
 
 ---
 
-## 9. Çalıştırma Prosedürü (Planlanan)
+## 9. Çalıştırma Prosedürü
+
+### Tek İHA (Eski Yöntem)
 
 ```bash
-# 1. PX4 SITL başlat (kameralı cessna ile)
-cd ~/PX4-Autopilot
-make px4_sitl gz_rc_cessna_cam
-
-# 2. ros_gz_bridge ile kamera görüntüsünü ROS 2'ye aktar
-ros2 run ros_gz_bridge parameter_bridge \
-  /world/default/model/rc_cessna_cam/link/camera_link/sensor/camera/image@sensor_msgs/msg/Image@gz.msgs.Image
-
-# 3. Micro XRCE-DDS Agent başlat (PX4 ↔ ROS 2)
-MicroXRCEAgent udp4 -p 8888
-
-# 4. Interceptor paketlerini çalıştır
-ros2 launch interceptor_control interceptor.launch.py
+./launch_sim.sh                    # Tek İHA simülasyonu
+./launch_sim.sh --build            # Önce derle, sonra başlat
 ```
+
+### Multi-İHA (Önerilen)
+
+```bash
+./launch_multi_sim.sh              # 1 avcı + 1 av
+./launch_multi_sim.sh --targets 2  # 1 avcı + 2 av
+./launch_multi_sim.sh --build      # Önce derle, sonra başlat
+./launch_multi_sim.sh --no-vision  # Vision node olmadan
+./launch_multi_sim.sh --no-hunt    # Hunt controller olmadan
+./launch_multi_sim.sh --no-auto-takeoff # Otomatik kalkış yapmadan (sadece simülasyon)
+```
+
+### Instance Yapısı
+
+| Instance | Model         | Namespace     | Rol         |
+| -------- | ------------- | ------------- | ----------- |
+| 1        | rc_cessna_cam | `/px4_1/fmu/` | Avcı İHA    |
+| 2        | rc_cessna     | `/px4_2/fmu/` | Av İHA #1   |
+| 3        | rc_cessna     | `/px4_3/fmu/` | Av İHA #2   |
+| ...      | rc_cessna     | `/px4_N/fmu/` | Av İHA #N-1 |
 
 ---
 
@@ -264,6 +301,7 @@ ros2 launch interceptor_control interceptor.launch.py
 | --- | --------------------------------------- | --------- |
 | 1   | Kamera görüntüsünü al ve ekrana bas     | `DONE ✅` |
 | 2   | YOLO/ONNX entegrasyonu + İHA tespiti    | `DONE ✅` |
-| 3   | Offboard mod + Devriye (orbit) kontrolü | `SONRAKİ` |
+| 2.5 | Multi-İHA simülasyon ortamı + hunt ctrl | `DONE ✅` |
+| 3   | Offboard mod + Devriye (orbit) kontrolü | `DONE ✅` |
 | 4   | PID takip (pursuit) algoritması         | `TODO`    |
 | 5   | Launch dosyası + tam entegrasyon        | `TODO`    |
