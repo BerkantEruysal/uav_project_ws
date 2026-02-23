@@ -20,7 +20,7 @@ hunt_node:
     #   orbit    → Belirli bir merkez etrafında daire çiz
     #   waypoint → Tanımlı noktalar arasında git-gel
     #   random   → Rastgele heading değişiklikleri ile uç
-    flight_pattern: "orbit"
+    flight_pattern: "random"
 
     # ── Orbit Parametreleri ───────────────────────────────────────────────
     orbit_radius: 120.0 # Daire yarıçapı (metre)

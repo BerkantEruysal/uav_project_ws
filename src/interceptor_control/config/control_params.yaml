@@ -3,6 +3,10 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 interceptor_control_node:
   ros__parameters:
+    # ── Otomatik Kalkış ─────────────────────────────────────────────────────
+    auto_takeoff: true # true: PX4 takeoff modu ile otomatik kalkış
+    takeoff_altitude_m: 50.0 # Kalkış hedef irtifası (metre)
+
     # ── Proportional Navigation ─────────────────────────────────────────────
     # Navigation constant (N). Typical range: 3–5.
     # Higher N → more aggressive manoeuvres, faster convergence.

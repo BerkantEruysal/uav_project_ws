@@ -22,7 +22,7 @@
 #    ./launch_multi_sim.sh --help             # Yardım mesajı
 # =============================================================================
 
-set -euo pipefail
+set -eo pipefail
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  YAPILANDIRMA DEĞİŞKENLERİ
@@ -115,7 +115,7 @@ show_help() {
 #  ARGÜMAN İŞLEME
 # ─────────────────────────────────────────────────────────────────────────────
 
-DO_BUILD=false
+DO_BUILD=true
 LAUNCH_VISION=true
 LAUNCH_CONTROL=true
 LAUNCH_HUNT=true
@@ -408,9 +408,9 @@ if [ "$LAUNCH_HUNT" = true ]; then
                 echo '🎯 Hunt Controller — Av İHA #$i (px4_$INSTANCE) başlatılıyor...'
                 ros2 run hunt_controller hunt_node \\
                     --ros-args \\
+                    --params-file $ROS2_WS/src/hunt_controller/config/hunt_params.yaml \\
                     -p px4_instance:=$INSTANCE \\
-                    -p auto_takeoff:=$AUTO_TAKEOFF \\
-                    --params-file $ROS2_WS/src/hunt_controller/config/hunt_params.yaml
+                    -p auto_takeoff:=$AUTO_TAKEOFF
             ) 2>&1 | tee '$LOG_DIR/hunt_controller_${i}.log'
             echo '⚠️  Hunt Controller #$i kapandı. Çıkmak için Enter a basın.'
             read

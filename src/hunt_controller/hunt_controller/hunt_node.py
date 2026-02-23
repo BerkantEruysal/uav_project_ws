@@ -42,7 +42,7 @@ class HuntController(Node):
 
         # ── Parametreleri tanımla ─────────────────────────────────────
         self.declare_parameter('px4_instance', 2)
-        self.declare_parameter('flight_pattern', 'orbit')
+        self.declare_parameter('flight_pattern', 'random')
         self.declare_parameter('orbit_radius', 120.0)
         self.declare_parameter('orbit_speed', 18.0)
         self.declare_parameter('orbit_center_x', 200.0)
@@ -128,6 +128,10 @@ class HuntController(Node):
         # Random state
         self.random_target_x = None
         self.random_target_y = None
+        self.random_target_z = None
+        self.start_x = None
+        self.start_y = None
+        self.last_random_time = 0.0
 
         # target_system: PX4 instance + 1 (UXRCE_DDS_KEY ile eşleşir)
         self.target_system = self.px4_instance + 1
@@ -306,26 +310,61 @@ class HuntController(Node):
         self.publish_position_setpoint(target[0], target[1], self.altitude, float('nan'))
 
     def fly_random_pattern(self):
-        """Rastgele waypoint'ler seçerek belirli bir alanda uç (position control)."""
+        """Rastgele waypoint'ler seçerek uçuş (position control), sanal 600m sınır içi."""
         current_x = self.vehicle_odometry.position[0]
         current_y = self.vehicle_odometry.position[1]
 
-        if self.random_target_x is None:
-            self.random_target_x = current_x
-            self.random_target_y = current_y
+        if self.start_x is None:
+            self.start_x = current_x
+            self.start_y = current_y
 
-        dx = self.random_target_x - current_x
-        dy = self.random_target_y - current_y
-        dist = math.sqrt(dx * dx + dy * dy)
+        dist_to_target = 0.0
+        if self.random_target_x is not None:
+            dist_to_target = math.sqrt((self.random_target_x - current_x)**2 + (self.random_target_y - current_y)**2)
 
-        # Hedefe ulaşıldıysa yeni bir alan içi waypoint seç
-        if dist < 50.0:
-            self.random_target_x = (rand_mod.random() - 0.5) * 2 * self.random_area_size
-            self.random_target_y = (rand_mod.random() - 0.5) * 2 * self.random_area_size
+        now = self.get_clock().now().nanoseconds / 1e9
+        time_since_last = now - self.last_random_time
+
+        # Yeni hedef koşulları:
+        #   1) Hedef henüz atanmamışsa
+        #   2) Uçak hedefe 120m'den fazla yaklaştıysa (PX4 fixed-wing loiter yarıçapını aşacak tolerans)
+        #   3) 30 saniyedir aynı hedefe gidiyorsak (zaman bazlı failsafe)
+        needs_new_target = (
+            self.random_target_x is None
+            or dist_to_target < 120.0
+            or time_since_last > 30.0
+        )
+
+        if needs_new_target:
+            # Yeni hedef, şu anki konumdan en az 200m uzakta olmalı (kısa hop'ları engelle)
+            MIN_DIST_FROM_CURRENT = 200.0
+            BOUNDARY_RADIUS = 600.0
+            max_attempts = 20
+
+            for _ in range(max_attempts):
+                angle = rand_mod.uniform(0, 2 * math.pi)
+                r = rand_mod.uniform(100.0, BOUNDARY_RADIUS)  # Merkezden en az 100m
+                candidate_x = self.start_x + r * math.cos(angle)
+                candidate_y = self.start_y + r * math.sin(angle)
+
+                dist_from_current = math.sqrt((candidate_x - current_x)**2 + (candidate_y - current_y)**2)
+                if dist_from_current >= MIN_DIST_FROM_CURRENT:
+                    break
+
+            self.random_target_x = candidate_x
+            self.random_target_y = candidate_y
+
+            # Minimum yükseklik 30m, maksimum 60m
+            self.random_target_z = -rand_mod.uniform(30.0, 60.0)
+            self.last_random_time = now
+
             self.get_logger().info(
-                f'Yeni rastgele hedef: ({self.random_target_x:.0f}, {self.random_target_y:.0f})')
+                f'🎯 Yeni rastgele hedef: ({self.random_target_x:.1f}, {self.random_target_y:.1f}, '
+                f'Yükseklik: {-self.random_target_z:.1f}m, '
+                f'Mesafe: {math.sqrt((self.random_target_x - current_x)**2 + (self.random_target_y - current_y)**2):.0f}m)')
 
-        self.publish_position_setpoint(self.random_target_x, self.random_target_y, self.altitude, float('nan'))
+        # Sürekli aynı komutu göndermek (50 Hz'de yayınlıyoruz) bile PX4'ü offboard modunda tutmak için YETERLİDİR.
+        self.publish_position_setpoint(self.random_target_x, self.random_target_y, self.random_target_z, float('nan'))
 
     # ─────────────────────────────────────────────────────────────────────
     #  PUBLISH HELPERS

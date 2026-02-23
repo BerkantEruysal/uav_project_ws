@@ -15,7 +15,7 @@
 #    ./launch_sim.sh --help       # Yardım mesajı
 # =============================================================================
 
-set -euo pipefail
+set -eo pipefail
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  YAPILANDIRMA DEĞİŞKENLERİ — İhtiyaca göre değiştirin
@@ -95,7 +95,7 @@ show_help() {
 #  ARGÜMAN İŞLEME
 # ─────────────────────────────────────────────────────────────────────────────
 
-DO_BUILD=false
+DO_BUILD=true
 LAUNCH_VISION=true
 LAUNCH_CONTROL=true
 

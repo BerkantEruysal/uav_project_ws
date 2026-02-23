@@ -302,6 +302,6 @@ uav_project_ws/
 | 1   | Kamera görüntüsünü al ve ekrana bas     | `DONE ✅` |
 | 2   | YOLO/ONNX entegrasyonu + İHA tespiti    | `DONE ✅` |
 | 2.5 | Multi-İHA simülasyon ortamı + hunt ctrl | `DONE ✅` |
-| 3   | Offboard mod + Devriye (orbit) kontrolü | `DONE ✅` |
+| 3   | Offboard mod + Devriye (orbit) kontrolü | `SONRAKİ` |
 | 4   | PID takip (pursuit) algoritması         | `TODO`    |
 | 5   | Launch dosyası + tam entegrasyon        | `TODO`    |

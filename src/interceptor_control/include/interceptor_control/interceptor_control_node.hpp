@@ -22,6 +22,8 @@ namespace interceptor_control
 //  FSM States
 // ═══════════════════════════════════════════════════════════════════════════════
 enum class State {
+  TAKEOFF,            // Request PX4 takeoff mode and arm
+  TAKEOFF_WAIT,       // Wait until target altitude is reached
   ORBIT_PATROL,       // Loiter around a fixed point — waiting for target
   RADAR_INTERCEPT,    // Guided by radar (0.25 Hz) + linear predictor
   VISUAL_INTERCEPT    // Terminal guidance via Proportional Navigation (YOLO)
@@ -30,10 +32,12 @@ enum class State {
 /**
  * @brief InterceptorControlNode — Fixed-wing intercept guidance & control.
  *
- * Implements a 3-state FSM:
- *   1. ORBIT_PATROL   – circle a waypoint until a target appears
- *   2. RADAR_INTERCEPT – chase predicted target position (radar @ 0.25 Hz)
- *   3. VISUAL_INTERCEPT – Pure Proportional Navigation using camera LOS rate
+ * Implements a 5-state FSM:
+ *   0. TAKEOFF         – PX4 takeoff mode ile otomatik kalkış
+ *   1. TAKEOFF_WAIT    – Hedef irtifaya ulaşılmasını bekle
+ *   2. ORBIT_PATROL    – circle a waypoint until a target appears
+ *   3. RADAR_INTERCEPT – chase predicted target position (radar @ 1 Hz)
+ *   4. VISUAL_INTERCEPT – Pure Proportional Navigation using camera LOS rate
  *
  * Outputs VehicleAttitudeSetpoint (roll/pitch/yaw quaternion + thrust)
  * at 50 Hz in Offboard attitude mode.
@@ -113,7 +117,11 @@ private:
                                  double yaw_rad, double thrust);
   void publish_offboard_control_mode();
   void publish_vehicle_command(uint16_t command, float param1 = 0.0f,
-                               float param2 = 0.0f);
+                               float param2 = 0.0f, float param3 = 0.0f);
+
+  // ── PX4 mode helpers ───────────────────────────────────────────────────────
+  void set_takeoff_mode();
+  void arm();
 
   // ── Callbacks ──────────────────────────────────────────────────────────────
   void odometry_callback(const px4_msgs::msg::VehicleOdometry::SharedPtr msg);
@@ -168,6 +176,10 @@ private:
   double vision_timeout_s_;      // Seconds before vision is considered lost
   double radar_timeout_s_;       // Seconds before radar is considered lost
 
+  // --- Takeoff ---
+  bool auto_takeoff_ = true;
+  double takeoff_altitude_m_ = 50.0;   // hedef kalkış irtifası (pozitif m)
+
   // --- Orbit patrol ---
   double orbit_radius_m_;
   double orbit_altitude_m_;
@@ -191,12 +203,13 @@ private:
 
   // --- PX4 namespace ---
   std::string vehicle_namespace_;
+  uint8_t target_system_ = 1;    // MAVLink target_system (computed: instance+1)
 
   // ═══════════════════════════════════════════════════════════════════════════
   //  State Variables
   // ═══════════════════════════════════════════════════════════════════════════
 
-  State current_state_ = State::ORBIT_PATROL;
+  State current_state_ = State::TAKEOFF;  // auto_takeoff ise TAKEOFF'tan başla
 
   // --- Vehicle state (from VehicleOdometry) ---
   Eigen::Vector3d position_ned_{0, 0, 0};   // NED position [m]
@@ -211,6 +224,10 @@ private:
   uint8_t arming_state_ = 0;
   bool offboard_requested_ = false;
   int offboard_setpoint_counter_ = 0;        // count setpoints before arm
+
+  // --- Takeoff state ---
+  int takeoff_retry_counter_ = 0;
+  int arm_retry_counter_ = 0;
 
   // --- Vision target ---
   double vision_u_ = 0.0;                   // pixel x of target center

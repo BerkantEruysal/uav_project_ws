@@ -37,6 +37,9 @@ InterceptorControlNode::InterceptorControlNode(const rclcpp::NodeOptions & optio
 
   this->declare_parameter<std::string>("vehicle_namespace", "/px4_1");
 
+  this->declare_parameter<bool>("auto_takeoff", true);
+  this->declare_parameter<double>("takeoff_altitude_m", 50.0);
+
   // ── Read parameters ────────────────────────────────────────────────────────
   pn_constant_             = this->get_parameter("pn_constant").as_double();
   max_roll_rad_            = this->get_parameter("max_roll_deg").as_double() * kDeg2Rad;
@@ -60,6 +63,9 @@ InterceptorControlNode::InterceptorControlNode(const rclcpp::NodeOptions & optio
   camera_hfov_rad_         = this->get_parameter("camera_hfov_rad").as_double();
 
   vehicle_namespace_       = this->get_parameter("vehicle_namespace").as_string();
+
+  auto_takeoff_            = this->get_parameter("auto_takeoff").as_bool();
+  takeoff_altitude_m_      = this->get_parameter("takeoff_altitude_m").as_double();
 
   // ── Orbit centre (will be set on first odometry) ───────────────────────────
   orbit_center_ = Eigen::Vector3d(0, 0, -orbit_altitude_m_);  // NED: Z is down
@@ -88,7 +94,7 @@ InterceptorControlNode::InterceptorControlNode(const rclcpp::NodeOptions & optio
     std::bind(&InterceptorControlNode::odometry_callback, this, std::placeholders::_1));
 
   status_sub_ = this->create_subscription<px4_msgs::msg::VehicleStatus>(
-    vehicle_namespace_ + "/fmu/out/vehicle_status", qos_px4,
+    vehicle_namespace_ + "/fmu/out/vehicle_status_v2", qos_px4,
     std::bind(&InterceptorControlNode::status_callback, this, std::placeholders::_1));
 
   // Vision target from interceptor_vision node (PointStamped: x=u, y=v, z=confidence)
@@ -106,11 +112,30 @@ InterceptorControlNode::InterceptorControlNode(const rclcpp::NodeOptions & optio
     std::chrono::milliseconds(static_cast<int>(1000.0 / kControlHz)),
     std::bind(&InterceptorControlNode::control_loop, this));
 
+  // Set initial state based on auto_takeoff parameter
+  if (auto_takeoff_) {
+    current_state_ = State::TAKEOFF;
+    RCLCPP_INFO(this->get_logger(), "Auto-takeoff ENABLED — starting in TAKEOFF state");
+  } else {
+    current_state_ = State::ORBIT_PATROL;
+    RCLCPP_INFO(this->get_logger(), "Auto-takeoff DISABLED — starting in ORBIT_PATROL");
+  }
+
   RCLCPP_INFO(this->get_logger(),
     "InterceptorControlNode started — PN constant: %.1f, max roll: %.0f°",
     pn_constant_, max_roll_rad_ * kRad2Deg);
   RCLCPP_INFO(this->get_logger(), "Vehicle namespace: %s", vehicle_namespace_.c_str());
-  RCLCPP_INFO(this->get_logger(), "FSM State: ORBIT_PATROL (waiting for targets)");
+  RCLCPP_INFO(this->get_logger(), "Takeoff altitude: %.0f m", takeoff_altitude_m_);
+
+  // Extract PX4 instance from namespace "/px4_N" → target_system = N + 1
+  {
+    size_t pos = vehicle_namespace_.find("px4_");
+    if (pos != std::string::npos) {
+      target_system_ = static_cast<uint8_t>(
+        std::stoi(vehicle_namespace_.substr(pos + 4)) + 1);
+    }
+  }
+  RCLCPP_INFO(this->get_logger(), "PX4 target_system: %d", target_system_);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -118,13 +143,92 @@ InterceptorControlNode::InterceptorControlNode(const rclcpp::NodeOptions & optio
 // ═══════════════════════════════════════════════════════════════════════════════
 void InterceptorControlNode::control_loop()
 {
-  // Always publish offboard heartbeat — PX4 requires continuous stream
-  publish_offboard_control_mode();
-
   // Wait for first odometry before doing anything
   if (!odom_received_) {
     return;
   }
+
+  // ── Periodic state logging (every 2s) ─────────────────────────────────────
+  {
+    static const char * state_names[] = {
+      "TAKEOFF", "TAKEOFF_WAIT", "ORBIT_PATROL", "RADAR_INTERCEPT", "VISUAL_INTERCEPT"
+    };
+    RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 10000,
+      "[FSM] Active state: %s | pos=[%.1f, %.1f, %.1f] yaw=%.1f° airspeed=%.1f m/s",
+      state_names[static_cast<int>(current_state_)],
+      position_ned_.x(), position_ned_.y(), position_ned_.z(),
+      current_yaw_ * kRad2Deg, airspeed_);
+  }
+
+  // ── TAKEOFF state: Use PX4 built-in takeoff mode ──────────────────────────
+  if (current_state_ == State::TAKEOFF) {
+    // Request takeoff mode from PX4, wait for nav_state to confirm
+    // PX4 NAVIGATION_STATE_AUTO_TAKEOFF = 17
+    if (nav_state_ != 17) {
+      takeoff_retry_counter_++;
+      if (takeoff_retry_counter_ % 50 == 0) {
+        RCLCPP_INFO(this->get_logger(), "Requesting TAKEOFF mode... (nav_state=%d)", nav_state_);
+        set_takeoff_mode();
+      }
+    } else {
+      // Takeoff mode confirmed — now ARM
+      // PX4 ARMING_STATE_ARMED = 2
+      if (arming_state_ != 2) {
+        arm_retry_counter_++;
+        if (arm_retry_counter_ % 50 == 0) {
+          RCLCPP_INFO(this->get_logger(), "Arming vehicle for takeoff...");
+          arm();
+        }
+      } else {
+        RCLCPP_INFO(this->get_logger(), "✅ Vehicle armed — takeoff in progress!");
+        current_state_ = State::TAKEOFF_WAIT;
+        offboard_setpoint_counter_ = 0;
+      }
+    }
+    return;
+  }
+
+  // ── TAKEOFF_WAIT state: Wait for target altitude ──────────────────────────
+  if (current_state_ == State::TAKEOFF_WAIT) {
+    // If vehicle disarmed unexpectedly, go back to TAKEOFF
+    if (arming_state_ != 2) {
+      RCLCPP_WARN(this->get_logger(), "Vehicle disarmed during takeoff! Returning to TAKEOFF...");
+      current_state_ = State::TAKEOFF;
+      arm_retry_counter_ = 0;
+      return;
+    }
+
+    const double current_z = position_ned_.z();  // NED: negative = up
+    const double target_z = -takeoff_altitude_m_;
+
+    if (offboard_setpoint_counter_ % 100 == 0) {
+      RCLCPP_INFO(this->get_logger(),
+        "Takeoff: altitude=%.1fm, target=%.1fm",
+        -current_z, takeoff_altitude_m_);
+    }
+    offboard_setpoint_counter_++;
+
+    // Check if takeoff is complete:
+    //   1. Reached target altitude (z < target_z + 5.0, negative is UP), or
+    //   2. PX4 transitioned to AUTO_LOITER (nav_state == 4)
+    bool takeoff_finished_by_alt = (current_z < target_z + 5.0);
+    bool takeoff_finished_by_px4 = (nav_state_ == 4);  // NAVIGATION_STATE_AUTO_LOITER
+
+    if (takeoff_finished_by_alt || takeoff_finished_by_px4) {
+      const char * reason = takeoff_finished_by_px4 ? "PX4 LOITER" : "altitude reached";
+      RCLCPP_INFO(this->get_logger(),
+        "✅ Takeoff complete (%s, alt=%.1fm). Switching to ORBIT_PATROL...",
+        reason, -current_z);
+      current_state_ = State::ORBIT_PATROL;
+      offboard_setpoint_counter_ = 0;
+      orbit_center_set_ = false;  // Reset orbit center so it's set at current position
+    }
+    return;
+  }
+
+  // ── From here on: ORBIT_PATROL / RADAR_INTERCEPT / VISUAL_INTERCEPT ───────
+  // Always publish offboard heartbeat — PX4 requires continuous stream
+  publish_offboard_control_mode();
 
   // ── Arm & switch to offboard after enough setpoints ───────────────────────
   if (offboard_setpoint_counter_ < 20) {
@@ -142,11 +246,15 @@ void InterceptorControlNode::control_loop()
     }
 
     if (offboard_setpoint_counter_ == 20) {
-      // Arm the vehicle
-      publish_vehicle_command(
-        px4_msgs::msg::VehicleCommand::VEHICLE_CMD_COMPONENT_ARM_DISARM,
-        1.0f);
-      RCLCPP_INFO(this->get_logger(), "Arming vehicle...");
+      // Arm the vehicle (if not already armed from takeoff)
+      if (arming_state_ != 2) {
+        publish_vehicle_command(
+          px4_msgs::msg::VehicleCommand::VEHICLE_CMD_COMPONENT_ARM_DISARM,
+          1.0f);
+        RCLCPP_INFO(this->get_logger(), "Arming vehicle...");
+      } else {
+        RCLCPP_INFO(this->get_logger(), "Vehicle already armed from takeoff.");
+      }
     }
     return;
   }
@@ -164,6 +272,8 @@ void InterceptorControlNode::control_loop()
       break;
     case State::VISUAL_INTERCEPT:
       execute_visual_intercept();
+      break;
+    default:
       break;
   }
 }
@@ -216,18 +326,28 @@ void InterceptorControlNode::update_fsm()
         }
       }
       break;
+
+    // TAKEOFF / TAKEOFF_WAIT are handled in control_loop() before update_fsm()
+    default:
+      break;
   }
 
   // ── Log state transitions ─────────────────────────────────────────────────
   if (current_state_ != prev_state) {
-    const char * state_names[] = {"ORBIT_PATROL", "RADAR_INTERCEPT", "VISUAL_INTERCEPT"};
-    RCLCPP_WARN(this->get_logger(), "FSM Transition: %s → %s",
+    const char * state_names[] = {"TAKEOFF", "TAKEOFF_WAIT", "ORBIT_PATROL", "RADAR_INTERCEPT", "VISUAL_INTERCEPT"};
+    RCLCPP_WARN(this->get_logger(), "🔄 FSM Transition: %s → %s (vision_valid=%d, radar_valid=%d)",
       state_names[static_cast<int>(prev_state)],
-      state_names[static_cast<int>(current_state_)]);
+      state_names[static_cast<int>(current_state_)],
+      vision_target_valid_, radar_target_valid_);
 
     // Reset LOS rate tracking on state transitions to avoid stale data
     los_rate_initialized_ = false;
     radar_los_initialized_ = false;
+
+    // Reset orbit center when returning to patrol so orbit starts from current position
+    if (current_state_ == State::ORBIT_PATROL) {
+      orbit_center_set_ = false;
+    }
   }
 }
 
@@ -236,10 +356,18 @@ void InterceptorControlNode::update_fsm()
 // ═══════════════════════════════════════════════════════════════════════════════
 
 // ── ORBIT_PATROL ─────────────────────────────────────────────────────────────
-// Fly a coordinated circle at constant altitude.
-// We command a steady bank angle that produces the desired turn radius:
-//   φ_orbit = atan(V² / (g · R))
-// plus thrust to maintain altitude in the bank.
+// Fly a closed-loop coordinated circle at constant altitude.
+// Position feedback ensures the aircraft tracks the orbit circle
+// even in the presence of wind or disturbances.
+//
+// Approach:
+//   1. Compute the aircraft's angular position relative to orbit center
+//      using atan2 (closed-loop, not open-loop phase advance).
+//   2. Desired yaw = tangent to circle = current_angle + π/2.
+//   3. Nominal bank angle: φ_orbit = atan(V²/(g·R)) for coordinated turn.
+//   4. Radial error correction: if too far from circle, roll inward;
+//      if too close, roll outward. This keeps the aircraft on the circle.
+//
 void InterceptorControlNode::execute_orbit_patrol()
 {
   // Set orbit centre to current position on first call
@@ -254,25 +382,42 @@ void InterceptorControlNode::execute_orbit_patrol()
       orbit_center_.x(), orbit_center_.y(), orbit_center_.z());
   }
 
-  // Orbit bank angle:  φ = atan(V² / (g·R))
+  // ── Closed-loop orbit: compute phase from actual position ─────────────────
+  const double dx = position_ned_.x() - orbit_center_.x();
+  const double dy = position_ned_.y() - orbit_center_.y();
+  const double current_radius = std::sqrt(dx * dx + dy * dy);
+  const double current_angle = std::atan2(dy, dx);
+
+  // Desired yaw: tangent to the circle (90° ahead of radial direction)
+  // For counter-clockwise orbit: tangent = angle + π/2
+  const double desired_yaw = current_angle + M_PI / 2.0;
+
+  // ── Nominal bank angle for coordinated turn: φ = atan(V²/(g·R)) ─────────
   const double v = std::max(orbit_speed_mps_, 5.0);
-  const double orbit_roll = std::atan2(v * v, kGravity * orbit_radius_m_);
+  const double nominal_roll = std::atan2(v * v, kGravity * orbit_radius_m_);
 
-  // Desired yaw: tangent to the circle — advance phase by ω·dt
-  // ω = V / R
-  const double omega = v / orbit_radius_m_;
-  orbit_phase_ += omega * kControlDt;
-  if (orbit_phase_ > 2.0 * M_PI) orbit_phase_ -= 2.0 * M_PI;
+  // ── Radial error correction ───────────────────────────────────────────────
+  // radial_error > 0 → aircraft is outside the circle → need to roll inward more
+  // radial_error < 0 → aircraft is inside the circle → need to roll outward (less)
+  const double radial_error = current_radius - orbit_radius_m_;
+  const double kRadialGain = 0.02;  // rad per meter of error
+  const double radial_correction = std::clamp(
+    radial_error * kRadialGain, -15.0 * kDeg2Rad, 15.0 * kDeg2Rad);
 
-  const double desired_yaw = orbit_phase_ + M_PI / 2.0;  // tangent direction
+  const double orbit_roll = nominal_roll + radial_correction;
 
-  // Altitude hold: simple proportional pitch correction
-  const double alt_error = orbit_center_.z() - position_ned_.z();  // NED: error in -Z
+  // ── Altitude hold: proportional pitch correction ──────────────────────────
+  const double alt_error = orbit_center_.z() - position_ned_.z();  // NED
   const double pitch_cmd = std::clamp(alt_error * 0.1, -15.0 * kDeg2Rad, 15.0 * kDeg2Rad);
 
   const double thrust = compute_thrust(orbit_roll);
 
   publish_attitude_setpoint(orbit_roll, pitch_cmd, desired_yaw, thrust);
+
+  RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 3000,
+    "ORBIT_PATROL: radius=%.1fm (target=%.1fm) angle=%.1f° yaw_cmd=%.1f° roll=%.1f°",
+    current_radius, orbit_radius_m_, current_angle * kRad2Deg,
+    desired_yaw * kRad2Deg, orbit_roll * kRad2Deg);
 }
 
 // ── RADAR_INTERCEPT ──────────────────────────────────────────────────────────
@@ -293,6 +438,12 @@ void InterceptorControlNode::execute_radar_intercept()
   const Eigen::Vector3d los_vec = target_est - position_ned_;
   const double dist = los_vec.norm();
   const double v_ref = compute_reference_speed(dist);
+
+  // Apply speed control (v_ref vs airspeed) by adjusting thrust
+  // Simple P controller for airspeed
+  const double velocity_error = v_ref - airspeed_;
+  const double kThrustGain = 0.05; // 5% throttle per m/s error
+  const double speed_thrust_adj = std::clamp(velocity_error * kThrustGain, -0.2, 0.3);
 
   // ── Compute roll command ──────────────────────────────────────────────────
   double roll_cmd;
@@ -321,8 +472,10 @@ void InterceptorControlNode::execute_radar_intercept()
   // ── Yaw: point toward target ──────────────────────────────────────────────
   const double desired_yaw = std::atan2(los_vec.y(), los_vec.x());
 
-  // ── Thrust with bank compensation ─────────────────────────────────────────
-  const double thrust = compute_thrust(roll_cmd);
+  // ── Thrust with bank compensation + speed adjustment ──────────────────────
+  // We incorporate the speed_thrust_adj into the base thrust calculation
+  const double base_thrust = compute_thrust(roll_cmd);
+  const double thrust = std::clamp(base_thrust + speed_thrust_adj, 0.1, 1.0);
 
   publish_attitude_setpoint(roll_cmd, pitch_cmd, desired_yaw, thrust);
 
@@ -476,11 +629,12 @@ double InterceptorControlNode::compute_pn_roll_from_radar()
   // Previous LOS azimuth
   const double prev_los_az = std::atan2(prev_radar_los_.y(), prev_radar_los_.x());
 
-  // LOS rate
-  double los_rate_az = (los_az - prev_los_az) / dt;
-  // Handle wraparound
-  if (los_rate_az > M_PI / dt)  los_rate_az -= 2.0 * M_PI / dt;
-  if (los_rate_az < -M_PI / dt) los_rate_az += 2.0 * M_PI / dt;
+  // LOS rate — compute angle diff first, then wrap, then divide by dt
+  double los_angle_diff = los_az - prev_los_az;
+  // Handle wraparound on the ANGLE DIFFERENCE (not on rate!)
+  while (los_angle_diff > M_PI)  los_angle_diff -= 2.0 * M_PI;
+  while (los_angle_diff < -M_PI) los_angle_diff += 2.0 * M_PI;
+  double los_rate_az = los_angle_diff / dt;
 
   prev_radar_los_ = los_vec.normalized();
   prev_radar_time_ = t;
@@ -488,8 +642,10 @@ double InterceptorControlNode::compute_pn_roll_from_radar()
   // Closing velocity (approach speed toward target)
   const double range = los_vec.norm();
   const Eigen::Vector3d los_unit = los_vec / std::max(range, 0.1);
-  const double v_closing = std::max(-velocity_ned_.dot(los_unit) + airspeed_, kMinClosingVel);
-  // Note: negative dot product since we're moving toward the target
+  // Remove bug where airspeed was ADDED to the dot product. 
+  // Closing velocity is just the negative velocity component along the LOS vector.
+  // We use max to ensure we don't have negative closing velocities which invert the PN logic.
+  const double v_closing = std::max(-velocity_ned_.dot(los_unit), kMinClosingVel);
 
   // PPN: a_cmd = N · V_c · λ̇
   const double a_cmd = pn_constant_ * v_closing * los_rate_az;
@@ -629,20 +785,43 @@ void InterceptorControlNode::publish_offboard_control_mode()
 }
 
 void InterceptorControlNode::publish_vehicle_command(
-  uint16_t command, float param1, float param2)
+  uint16_t command, float param1, float param2, float param3)
 {
   px4_msgs::msg::VehicleCommand msg;
   msg.timestamp = this->get_clock()->now().nanoseconds() / 1000;
   msg.param1 = param1;
   msg.param2 = param2;
+  msg.param3 = param3;
   msg.command = command;
-  msg.target_system = 1;
+  msg.target_system = target_system_;
   msg.target_component = 1;
   msg.source_system = 1;
   msg.source_component = 1;
   msg.from_external = true;
 
   vehicle_cmd_pub_->publish(msg);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  PX4 Mode Helpers
+// ═══════════════════════════════════════════════════════════════════════════════
+
+void InterceptorControlNode::set_takeoff_mode()
+{
+  RCLCPP_INFO(this->get_logger(), "Sending TAKEOFF mode command");
+  publish_vehicle_command(
+    px4_msgs::msg::VehicleCommand::VEHICLE_CMD_DO_SET_MODE,
+    1.0f,   // base mode (custom)
+    4.0f,   // PX4 custom mode: AUTO
+    2.0f);  // PX4 custom sub-mode: TAKEOFF
+}
+
+void InterceptorControlNode::arm()
+{
+  RCLCPP_INFO(this->get_logger(), "Sending ARM command");
+  publish_vehicle_command(
+    px4_msgs::msg::VehicleCommand::VEHICLE_CMD_COMPONENT_ARM_DISARM,
+    1.0f);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -716,11 +895,6 @@ void InterceptorControlNode::radar_callback(
   radar_pos_.y() = msg->point.y;
   radar_pos_.z() = msg->point.z;
   radar_last_time_ = t;
-
-  RCLCPP_INFO(this->get_logger(),
-    "Radar update: [%.1f, %.1f, %.1f] predictor=%s",
-    radar_pos_.x(), radar_pos_.y(), radar_pos_.z(),
-    radar_predictor_ready_ ? "READY" : "WAIT");
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
