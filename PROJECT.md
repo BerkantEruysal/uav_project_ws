@@ -18,7 +18,7 @@ Sistem üç bağımsız modülden (ayrı ROS 2 paketleri) oluşur:
 | Modül       | Paket Adı             | Dil    | Sorumluluk                                                                     |
 | ----------- | --------------------- | ------ | ------------------------------------------------------------------------------ |
 | **Görüntü** | `interceptor_vision`  | C++    | Kamera görüntüsünü işleyerek hedef İHA tespiti (YOLO/ONNX) ve koordinat çıkışı |
-| **Kontrol** | `interceptor_control` | C++    | Offboard modda uçuş kontrolü: devriye (orbit) ve takip (pursuit/PID)           |
+| **Kontrol** | `interceptor_control` | Python | Offboard modda uçuş kontrolü: devriye (orbit) ve takip (pursuit/PID)           |
 | **Av**      | `hunt_controller`     | Python | Av İHA'ları otonom uçurma: orbit, waypoint, random uçuş desenleri              |
 
 ---
@@ -156,7 +156,7 @@ uav_project_ws/
     │   └── models/                           # YOLO ONNX model dosyaları
     │       └── best.onnx                     # TODO: Eğitilmiş model
     │
-    ├── interceptor_control/                  # Uçuş kontrol ROS 2 paketi (C++)
+    ├── interceptor_control/                  # Uçuş kontrol ROS 2 paketi (C++) *(OLD)
     │   ├── CMakeLists.txt
     │   ├── package.xml
     │   ├── include/interceptor_control/
