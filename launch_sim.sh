@@ -281,8 +281,7 @@ if [ "$LAUNCH_CONTROL" = true ]; then
         $SOURCE_CMD
         echo '🎮 Interceptor Control Node başlatılıyor...'
         echo '   FSM: ORBIT_PATROL → RADAR_INTERCEPT → VISUAL_INTERCEPT'
-        ros2 run interceptor_control interceptor_control_node \\
-            --ros-args --params-file $ROS2_WS/src/interceptor_control/config/control_params.yaml;
+        ros2 run interceptor_control interceptor_node;
         echo '⚠️  Control Node kapandı. Çıkmak için Enter a basın.';
         read
     " &

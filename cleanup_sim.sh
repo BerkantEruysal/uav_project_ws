@@ -31,6 +31,7 @@ PATTERN_PROCESSES=(
     "hunt_node"
     "ros_gz_bridge"
     "interceptor_vision"
+    "interceptor_node"
     "px4_sitl"
 )
 
