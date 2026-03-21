@@ -10,6 +10,8 @@ from mavsdk.telemetry import FlightMode
 from mavsdk import System
 from mavsdk.offboard import Attitude
 
+from estimator_utils.kalman_filter import LinearKalmanFilter
+
 class InterceptorControlNode(Node):
     """
     Interceptor Control Node responsible for receiving target radar data
@@ -36,11 +38,22 @@ class InterceptorControlNode(Node):
         self.get_logger().info("Interceptor Control Node started. Listening to /radar/target_pos")
         self.drone = System()
         
+        # Initialize Kalman Filter for radar target processing
+        self.kf = LinearKalmanFilter(measurement_noise_std=15.0)
+        self.filtered_target_pos = None
+        
     def radar_callback(self, msg: PointStamped):
         """Callback for receiving radar target position."""
         x = msg.point.x
         y = msg.point.y
         z = msg.point.z
+        
+        # Apply the Kalman Filter to the incoming noisy radar data
+        current_time = self.get_clock().now().nanoseconds / 1e9
+        filtered_x, filtered_y, filtered_z = self.kf.update(x, y, z, current_time)
+        
+        # Store for use in future control loops
+        self.filtered_target_pos = (filtered_x, filtered_y, filtered_z)
        
     async def run(self):
         """Main asyncio loop for MAVSDK operations."""
