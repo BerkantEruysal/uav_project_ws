@@ -6,7 +6,7 @@ import sys
 import argparse
 
 # UAV Projesi içerisindeki import yollarını ekle
-sys.path.append(os.path.join(os.path.expanduser('~'), 'uav_project_ws', 'src', 'estimator_utils'))
+sys.path.insert(0, os.path.join(os.path.expanduser('~'), 'uav_project_ws', 'src', 'estimator_utils'))
 from estimator_utils.kalman_filter import LinearKalmanFilter
 from estimator_utils.extended_kalman_filter import UAVHunterEKF
 
