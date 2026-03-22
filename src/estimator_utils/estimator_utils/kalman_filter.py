@@ -121,3 +121,19 @@ class LinearKalmanFilter:
     def get_state(self):
         """Mevcut (tahmin edilmiş veya güncellenmiş) x,y,z,vx,vy,vz döndürür."""
         return self.x.flatten().tolist()
+
+    def predict_state_only(self, dt):
+        """
+        Durum matrisini kalıcı olarak etkilemeden (self.x, self.P değişmez), 
+        dt saniye sonrası için sadece pozisyon tahmini (x, y, z) döndürür.
+        """
+        if not self.is_initialized:
+            return 0.0, 0.0, 0.0
+            
+        F = np.eye(6)
+        F[0, 3] = dt
+        F[1, 4] = dt
+        F[2, 5] = dt
+        
+        x_pred = F @ self.x
+        return float(x_pred[0, 0]), float(x_pred[1, 0]), float(x_pred[2, 0])

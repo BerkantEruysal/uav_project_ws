@@ -5,10 +5,9 @@ import csv
 import sys
 import math
 import numpy as np
-import itertools
 import json
 import glob
-from concurrent.futures import ProcessPoolExecutor, as_completed
+import optuna
 
 sys.path.insert(0, os.path.join(os.path.expanduser('~'), 'uav_project_ws', 'src', 'estimator_utils'))
 from estimator_utils.extended_kalman_filter import UAVHunterEKF
@@ -34,7 +33,7 @@ def load_data(csv_path):
 
 def evaluate_ekf_worker(params):
     """
-    Multiprocessing için yardımcı fonksiyon. Parametreleri çözer ve EKF'yi çalıştırır.
+    Multiprocessing / Optuna için yardımcı fonksiyon. Parametreleri çözer ve EKF'yi çalıştırır.
     """
     data, r_xy, r_z, q_base, q_v, q_yaw_rate = params
     
@@ -51,11 +50,11 @@ def evaluate_ekf_worker(params):
         ekf_x, ekf_y, ekf_z = ekf.update(row['noisy_x'], row['noisy_y'], row['noisy_z'], row['time'])
         
         if ekf.is_initialized:
-            # Z eksenini 0.2 katsayısı ile baskılıyoruz. Optimizasyon ağırlığını XY düzlemine (avlanma için) veriyoruz.
+            # Z eksenini 0.2 katsayısı ile baskılıyoruz. Optimizasyon ağırlığını XY düzlemine veriyoruz.
             sq_err_x = (ekf_x - row['true_x'])**2
             sq_err_y = (ekf_y - row['true_y'])**2
             sq_err_z = (ekf_z - row['true_z'])**2
-            sq_err = sq_err_x + sq_err_y + 0.2 * sq_err_z
+            sq_err = sq_err_x + sq_err_y + sq_err_z
             squared_errors.append((sq_err, sq_err_x, sq_err_y, sq_err_z))
     
     # İlk 15 kareyi (convergence süresi) atla
@@ -111,6 +110,25 @@ def save_optimized_params(best_params):
         json.dump(param_dict, f, indent=4)
     print(f"\n[+] Optimum parameters saved to: {new_filepath}")
 
+def objective(trial, data):
+    """
+    Optuna'nın optimize edeceği amaç (objective) fonksiyonu.
+    Parametre aralıklarını burada sürekli (continuous) olarak tanımlıyoruz.
+    """
+    # log=True parametresi, değerlerin büyüklük derecesine göre daha dengeli taranmasını sağlar.
+    r_xy = trial.suggest_float('r_xy', 0.05, 20.0, log=True)
+    r_z = trial.suggest_float('r_z', 1.0, 50.0, log=True)
+    q_base = trial.suggest_float('q_base', 0.005, 20.0, log=True)
+    q_v = trial.suggest_float('q_v', 0.005, 10.0, log=True)
+    q_yaw = trial.suggest_float('q_yaw', 0.001, 5.0, log=True)
+    
+    # Worker fonksiyonunu çağır
+    params = (data, r_xy, r_z, q_base, q_v, q_yaw)
+    result = evaluate_ekf_worker(params)
+    
+    # Optuna'nın RMSE'yi minimize etmesi için sadece rmse değerini döndürüyoruz
+    return result['rmse']
+
 def main():
     if len(sys.argv) > 1:
         base_csv_path = sys.argv[1]
@@ -124,54 +142,37 @@ def main():
     print(f"Loading data from {base_csv_path}...")
     data = load_data(base_csv_path)
     
-    # Parametre ızgarası
-    r_xy_vals = [0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 15.0]
-    r_z_vals = [5.0, 10.0, 15.0, 20.0, 30.0]
-    q_base_vals = [0.01, 0.1, 0.5, 1.0, 2.5, 5.0, 10.0]
-    q_v_vals = [0.01, 0.05, 0.1, 0.5, 1.0, 5.0]
-    q_yaw_rate_vals = [0.005, 0.01, 0.05, 0.1, 0.5, 2.0]
+    print("Optimization started using Optuna...")
     
-    raw_combinations = list(itertools.product(r_xy_vals, r_z_vals, q_base_vals, q_v_vals, q_yaw_rate_vals))
-    print(f"Total combinations to test: {len(raw_combinations)}")
+    # Optuna Study oluştur (Amacımız RMSE'yi minimize etmek)
+    study = optuna.create_study(direction='minimize')
     
-    # ProcessPoolExecutor ile çoklu işlemci kullanarak kombinasyonları çöz
-    # data listesini her worker'a göndermek için paketliyoruz
-    worker_args = [(data, *comb) for comb in raw_combinations]
+    # n_trials: Kaç farklı kombinasyon deneneceği
+    # n_jobs=-1: Bilgisayardaki tüm çekirdekleri paralel kullanarak işlemi hızlandırır
+    study.optimize(lambda trial: objective(trial, data), n_trials=1000, n_jobs=-1)
     
-    results = []
-    completed = 0
-    total = len(worker_args)
+    print("\n--- OPTIMIZATION FINISHED ---")
+    print(f"Best RMSE: {study.best_value:.4f}")
+    print("Best Parameters:")
+    for key, value in study.best_params.items():
+        print(f"  {key}: {value:.4f}")
     
-    print("Optimization started using Multiprocessing...")
+    # Detaylı metrikleri bulmak ve kaydetmek için en iyi parametrelerle sistemi son kez çalıştır:
+    final_result = evaluate_ekf_worker((
+        data, 
+        study.best_params['r_xy'], 
+        study.best_params['r_z'], 
+        study.best_params['q_base'], 
+        study.best_params['q_v'], 
+        study.best_params['q_yaw']
+    ))
     
-    # Tüm işlemcileri kullanarak hesaplamayı hızlandır
-    with ProcessPoolExecutor() as executor:
-        # submit edilen işleri takip et
-        futures = {executor.submit(evaluate_ekf_worker, arg): arg for arg in worker_args}
-        
-        for future in as_completed(futures):
-            try:
-                res = future.result()
-                results.append(res)
-                completed += 1
-                
-                # İlerlemeyi ekrana yazdır
-                if completed % 500 == 0 or completed == total:
-                    print(f"Progress: {completed}/{total}")
-                    
-            except Exception as exc:
-                print(f"Combination generated an exception: {exc}")
-
-    # RMSE'ye göre sırala (en düşük en iyi)
-    results.sort(key=lambda x: x['rmse'])
+    print("\n--- DETAILED METRICS ---")
+    print(f"RMSE_X: {final_result['rmse_x']:.4f}")
+    print(f"RMSE_Y: {final_result['rmse_y']:.4f}")
+    print(f"RMSE_Z: {final_result['rmse_z']:.4f}")
     
-    print("\n--- TOP 10 OPTIMAL PARAMETER SETS ---")
-    print(f"{'R_xy':<8} | {'R_z':<8} | {'Q_base':<8} | {'Q_v':<8} | {'Q_yaw':<8} | {'RMSE':<10} | {'RMSE_X':<10} | {'RMSE_Y':<10} | {'RMSE_Z':<10}")
-    print("-" * 105)
-    for res in results[:10]:
-        print(f"{res['r_xy']:<8.1f} | {res['r_z']:<8.1f} | {res['q_base']:<8.2f} | {res['q_v']:<8.1f} | {res['q_yaw']:<8.1f} | {res['rmse']:<10.4f} | {res['rmse_x']:<10.4f} | {res['rmse_y']:<10.4f} | {res['rmse_z']:<10.4f}")
-        
-    save_optimized_params(results[0])
+    save_optimized_params(final_result)
 
 if __name__ == '__main__':
     main()

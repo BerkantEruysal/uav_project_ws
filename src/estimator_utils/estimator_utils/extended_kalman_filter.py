@@ -221,3 +221,27 @@ class UAVHunterEKF:
         self.P = 0.5 * (self.P + self.P.T)  # Simetri garantisi
 
         return float(self.x[0, 0]), float(self.x[1, 0]), float(self.x[5, 0])
+
+    def predict_state_only(self, dt):
+        """
+        Durum matrisini kalıcı olarak etkilemeden (self.x, self.P değişmez), 
+        dt saniye sonrası için sadece pozisyon tahmini (x, y, z) döndürür.
+        CTRV kinematik modelini kullanır.
+        """
+        if not self.is_initialized:
+            return 0.0, 0.0, 0.0
+
+        px, py, v, yaw, yaw_rate, pz, vz = self.x.flatten()
+        
+        x_pred = np.zeros((7, 1))
+        
+        if abs(yaw_rate) > 0.001:
+            x_pred[0, 0] = px + (v / yaw_rate) * (math.sin(yaw + yaw_rate * dt) - math.sin(yaw))
+            x_pred[1, 0] = py + (v / yaw_rate) * (-math.cos(yaw + yaw_rate * dt) + math.cos(yaw))
+        else:
+            x_pred[0, 0] = px + v * math.cos(yaw) * dt
+            x_pred[1, 0] = py + v * math.sin(yaw) * dt
+            
+        x_pred[5, 0] = pz + vz * dt
+        
+        return float(x_pred[0, 0]), float(x_pred[1, 0]), float(x_pred[5, 0])
